@@ -45,8 +45,8 @@ Window {
 
     // Cantidad de cada efecto, de 0 a 1 (con una zona muerta para que
     // quieto y al norte suene limpio)
-    property real cantDist: efectosActivos ? Math.min(1, Math.max(0, (inclinacion - 5) / 40)) : 0
-    property real cantMod: efectosActivos ? Math.min(1, Math.max(0, (desvioNorte - 10) / 110)) : 0
+    property real cantDist: efectosActivos && hayAcel ? Math.min(1, Math.max(0, (inclinacion - 5) / 40)) : 0
+    property real cantMod: efectosActivos && hayBrujula ? Math.min(1, Math.max(0, (desvioNorte - 10) / 110)) : 0
     property real wLimpio: (1 - cantDist) * (1 - cantMod)
     property real wDist: cantDist * (1 - 0.5 * cantMod)
     property real wMod: cantMod * (1 - 0.5 * cantDist)
@@ -90,6 +90,8 @@ Window {
     }
 
     function textoSensores() {
+        let s0 = sonidos.objectAt(0)
+        if (s0 && s0.limpio.status === SoundEffect.Error) return "ERROR AL CARGAR LOS SONIDOS"
         if (faltaModulo) return "SIN SENSORES (actualizar Runik)"
         if (!efectosActivos) return "EFECTOS APAGADOS"
         let t = []
@@ -110,7 +112,9 @@ Window {
         model: 8
         delegate: QtObject {
             id: nota
-            property real nivel: 0   // envolvente: 1 apretada, baja a 0 al soltar
+            // envolvente: queda en 1; al soltar baja a 0 y vuelve a 1 al parar
+            // (igual que la primera versión, que sonaba bien)
+            property real nivel: 1.0
 
             property SoundEffect limpio: SoundEffect {
                 source: app.ruta(index, "")
@@ -140,13 +144,15 @@ Window {
                 apagar.stop()
                 nivel = 1.0
                 if (!limpio.playing) limpio.play()
-                if (!dist.playing) dist.play()
-                if (!modulada.playing) modulada.play()
+                // Las capas de efecto solo arrancan si hay sensores funcionando
+                if (app.hayAcel && !dist.playing) dist.play()
+                if (app.hayBrujula && !modulada.playing) modulada.play()
             }
             function parar() {
                 limpio.stop()
                 dist.stop()
                 modulada.stop()
+                nivel = 1.0
             }
             function sonando() {
                 return limpio.playing || dist.playing || modulada.playing
