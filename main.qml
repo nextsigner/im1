@@ -5,13 +5,13 @@ import QtMultimedia
 // IM1 - Instrumento musical tipo flauta para Runik.
 // 8 zonas táctiles: se sostiene el celular con los pulgares por detrás
 // y se toca con 4 dedos de cada mano sobre la pantalla.
-// Apaisado: 8 columnas (izquierda = mano izquierda).
-// Vertical: 8 filas (arriba = mano izquierda).
+// Pantalla dividida en 2: mitad izquierda = notas graves (mano izquierda),
+// mitad derecha = notas agudas (mano derecha). 4 zonas por mitad, de arriba abajo.
 Window {
     id: app
     width: Qt.platform.os === 'android' ? 640 : 1000
     height: Qt.platform.os === 'android' ? 480 : 600
-    visible: true
+    visibility: Qt.platform.os === 'android' ? Window.FullScreen : Window.Windowed
     title: "IM1 Flauta"
     color: 'black'
 
@@ -83,9 +83,9 @@ Window {
 
     // ---------- Lógica de toques ----------
     function zonaEn(x, y) {
-        let z = apaisado ? Math.floor(x / (zonas.width / 8))
-                         : Math.floor(y / (zonas.height / 8))
-        return Math.max(0, Math.min(7, z))
+        let col = x < zonas.width / 2 ? 0 : 1
+        let fila = Math.max(0, Math.min(3, Math.floor(y / (zonas.height / 4))))
+        return col * 4 + fila
     }
 
     function recalcular() {
@@ -129,7 +129,7 @@ Window {
     Rectangle {
         id: barra
         width: parent.width
-        height: app.fs * 2.2
+        height: app.fs * 1.8
         color: 'black'
 
         Text {
@@ -187,43 +187,42 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
 
-        Grid {
+        Row {
             anchors.fill: parent
-            columns: app.apaisado ? 8 : 1
-            rows: app.apaisado ? 1 : 8
-
             Repeater {
-                model: 8
-                Item {
-                    width: app.apaisado ? zonas.width / 8 : zonas.width
-                    height: app.apaisado ? zonas.height : zonas.height / 8
+                model: 2   // 0 = mitad izquierda (graves), 1 = mitad derecha (agudas)
+                Column {
+                    id: mitad
+                    property int col: index
+                    width: zonas.width / 2
+                    height: zonas.height
+                    Repeater {
+                        model: 4
+                        Item {
+                            property int zona: mitad.col * 4 + index
+                            width: mitad.width
+                            height: mitad.height / 4
 
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: Math.max(3, app.fs * 0.12)
-                        radius: app.fs * 0.3
-                        property bool activa: app.tapadas[index]
-                        color: activa ? 'white' : 'black'
-                        border.color: 'white'
-                        border.width: Math.max(2, app.fs * 0.1)
+                            Rectangle {
+                                id: rect
+                                anchors.fill: parent
+                                anchors.margins: Math.max(3, app.fs * 0.12)
+                                // separación más ancha en el medio de la pantalla
+                                anchors.leftMargin: mitad.col === 1 ? app.fs * 0.4 : Math.max(3, app.fs * 0.12)
+                                anchors.rightMargin: mitad.col === 0 ? app.fs * 0.4 : Math.max(3, app.fs * 0.12)
+                                radius: app.fs * 0.3
+                                property bool activa: app.tapadas[parent.zona]
+                                color: activa ? 'white' : 'black'
+                                border.color: 'white'
+                                border.width: Math.max(2, app.fs * 0.1)
 
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: app.fs * 0.2
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: app.modoFlauta ? String(index + 1) : app.nombres[index]
-                                color: parent.parent.activa ? 'black' : 'white'
-                                font.pixelSize: app.fs * 1.3
-                                font.bold: true
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: !app.modoFlauta
-                                text: index < 4 ? "IZQ" : "DER"
-                                color: parent.parent.activa ? 'black' : 'white'
-                                font.pixelSize: app.fs * 0.6
-                                font.bold: true
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: app.modoFlauta ? String(parent.parent.zona + 1) : app.nombres[parent.parent.zona]
+                                    color: rect.activa ? 'black' : 'white'
+                                    font.pixelSize: app.fs * 1.5
+                                    font.bold: true
+                                }
                             }
                         }
                     }
