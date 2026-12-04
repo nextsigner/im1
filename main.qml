@@ -29,26 +29,127 @@ Window {
     property var sonando: [false, false, false, false, false, false, false, false]
     property int notaFlauta: -1
 
+    // ---------- Efectos por sensores ----------
+    // Inclinación (acelerómetro): celular acostado pantalla arriba = limpio;
+    // cuanto más se desnivela, más se mezcla la capa distorsionada.
+    // Brújula: apuntando al norte = limpio; cuanto más se aleja del norte,
+    // más se mezcla la capa ondulante.
+    property bool efectosActivos: true
+    property real inclinacion: 0     // 0 a 90 grados (o más si está boca abajo)
+    property real desvioNorte: 0     // 0 a 180 grados
+    property bool hayAcel: false
+    property bool hayBrujula: false
+    property bool faltaModulo: false
+    property var acel: null
+    property var brujula: null
+
+    // Cantidad de cada efecto, de 0 a 1 (con una zona muerta para que
+    // quieto y al norte suene limpio)
+    property real cantDist: efectosActivos ? Math.min(1, Math.max(0, (inclinacion - 5) / 40)) : 0
+    property real cantMod: efectosActivos ? Math.min(1, Math.max(0, (desvioNorte - 10) / 110)) : 0
+    property real wLimpio: (1 - cantDist) * (1 - cantMod)
+    property real wDist: cantDist * (1 - 0.5 * cantMod)
+    property real wMod: cantMod * (1 - 0.5 * cantDist)
+
+    Component.onCompleted: crearSensores()
+
+    // Los sensores se crean en tiempo de ejecución: si Runik todavía no trae
+    // Qt Sensors, la app igual funciona (sin efectos) y lo avisa arriba.
+    function crearSensores() {
+        try {
+            acel = Qt.createQmlObject(
+                'import QtSensors; Accelerometer { dataRate: 30; active: true }', app, 'acel')
+            acel.readingChanged.connect(function () {
+                let r = app.acel.reading
+                if (!r) return
+                let g = Math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z)
+                if (g < 0.5) return
+                let ang = Math.acos(Math.max(-1, Math.min(1, r.z / g))) * 180 / Math.PI
+                app.inclinacion = app.inclinacion * 0.7 + ang * 0.3
+                app.hayAcel = true
+            })
+        } catch (e) {
+            acel = null
+            faltaModulo = true
+        }
+        try {
+            brujula = Qt.createQmlObject(
+                'import QtSensors; Compass { dataRate: 20; active: true }', app, 'brujula')
+            brujula.readingChanged.connect(function () {
+                let r = app.brujula.reading
+                if (!r) return
+                let az = ((r.azimuth % 360) + 360) % 360
+                let d = az > 180 ? 360 - az : az
+                app.desvioNorte = app.desvioNorte * 0.7 + d * 0.3
+                app.hayBrujula = true
+            })
+        } catch (e) {
+            brujula = null
+            faltaModulo = true
+        }
+    }
+
+    function textoSensores() {
+        if (faltaModulo) return "SIN SENSORES (actualizar Runik)"
+        if (!efectosActivos) return "EFECTOS APAGADOS"
+        let t = []
+        t.push(hayAcel ? "INCL " + Math.round(inclinacion) + "°" : "INCL --")
+        t.push(hayBrujula ? "NORTE " + Math.round(desvioNorte) + "°" : "NORTE --")
+        return t.join("   ")
+    }
+
     // ---------- Sonidos ----------
+    // Cada nota tiene 3 capas que suenan juntas; los sensores cambian el
+    // volumen de cada capa.
+    function ruta(i, sufijo) {
+        return Qt.resolvedUrl("sonidos/" + archivos[i] + sufijo + ".wav")
+    }
+
     Instantiator {
         id: sonidos
         model: 8
         delegate: QtObject {
-            property SoundEffect efecto: SoundEffect {
-                source: Qt.resolvedUrl("sonidos/" + app.archivos[index] + ".wav")
+            id: nota
+            property real nivel: 0   // envolvente: 1 apretada, baja a 0 al soltar
+
+            property SoundEffect limpio: SoundEffect {
+                source: app.ruta(index, "")
                 loops: SoundEffect.Infinite
-                volume: 1.0
+                volume: nota.nivel * app.wLimpio
+            }
+            property SoundEffect dist: SoundEffect {
+                source: app.ruta(index, "_dist")
+                loops: SoundEffect.Infinite
+                volume: nota.nivel * app.wDist
+            }
+            property SoundEffect modulada: SoundEffect {
+                source: app.ruta(index, "_mod")
+                loops: SoundEffect.Infinite
+                volume: nota.nivel * app.wMod
             }
             // Bajada corta de volumen al soltar, para que no haga "click"
             property NumberAnimation apagar: NumberAnimation {
-                target: efecto
-                property: "volume"
+                target: nota
+                property: "nivel"
                 to: 0.0
                 duration: 70
-                onFinished: {
-                    efecto.stop()
-                    efecto.volume = 1.0
-                }
+                onFinished: nota.parar()
+            }
+
+            function arrancar() {
+                apagar.stop()
+                nivel = 1.0
+                if (!limpio.playing) limpio.play()
+                if (!dist.playing) dist.play()
+                if (!modulada.playing) modulada.play()
+            }
+            function parar() {
+                limpio.stop()
+                dist.stop()
+                modulada.stop()
+            }
+            function sonando() {
+                return limpio.playing || dist.playing || modulada.playing
             }
         }
     }
@@ -56,16 +157,14 @@ Window {
     function sonar(i) {
         let s = sonidos.objectAt(i)
         if (!s) return
-        s.apagar.stop()
-        s.efecto.volume = 1.0
-        if (!s.efecto.playing) s.efecto.play()
+        s.arrancar()
         marcarSonando(i, true)
     }
 
     function callar(i) {
         let s = sonidos.objectAt(i)
         if (!s) return
-        if (s.efecto.playing) s.apagar.start()
+        if (s.sonando()) s.apagar.start()
         marcarSonando(i, false)
     }
 
@@ -126,56 +225,86 @@ Window {
     }
 
     // ---------- Barra superior ----------
+    component Boton: Rectangle {
+        id: boton
+        property alias texto: txt.text
+        property real fs: 20
+        property real alto: 40
+        signal tocado()
+        width: txt.contentWidth + boton.fs * 1.0
+        height: boton.alto
+        radius: boton.fs * 0.3
+        color: 'black'
+        border.color: 'white'
+        border.width: Math.max(2, boton.fs * 0.1)
+        Text {
+            id: txt
+            anchors.centerIn: parent
+            color: 'white'
+            font.pixelSize: boton.fs * 0.8
+            font.bold: true
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: boton.tocado()
+        }
+        Accessible.role: Accessible.Button
+        Accessible.name: txt.text
+        Accessible.onPressAction: boton.tocado()
+    }
+
     Rectangle {
         id: barra
         width: parent.width
-        height: app.fs * 1.8
+        height: app.fs * 2.0
         color: 'black'
 
-        Text {
+        Column {
             anchors.left: parent.left
             anchors.leftMargin: app.fs * 0.5
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - botonModo.width - app.fs * 1.5
-            text: app.textoNotas()
-            color: 'white'
-            font.pixelSize: app.fs * 1.2
-            font.bold: true
-            elide: Text.ElideRight
-            Accessible.role: Accessible.StaticText
-            Accessible.name: "Sonando: " + text
+            width: parent.width - botones.width - app.fs * 1.5
+            Text {
+                width: parent.width
+                text: app.textoNotas()
+                color: 'white'
+                font.pixelSize: app.fs * 0.95
+                font.bold: true
+                elide: Text.ElideRight
+                Accessible.role: Accessible.StaticText
+                Accessible.name: "Sonando: " + text
+            }
+            Text {
+                width: parent.width
+                text: app.textoSensores()
+                color: 'white'
+                font.pixelSize: app.fs * 0.6
+                font.bold: true
+                elide: Text.ElideRight
+            }
         }
 
-        Rectangle {
-            id: botonModo
+        Row {
+            id: botones
             anchors.right: parent.right
             anchors.rightMargin: app.fs * 0.5
             anchors.verticalCenter: parent.verticalCenter
-            width: txtModo.contentWidth + app.fs * 1.2
-            height: parent.height * 0.8
-            radius: app.fs * 0.3
-            color: 'black'
-            border.color: 'white'
-            border.width: Math.max(2, app.fs * 0.1)
-
-            Text {
-                id: txtModo
-                anchors.centerIn: parent
-                text: app.modoFlauta ? "MODO FLAUTA" : "MODO TECLADO"
-                color: 'white'
-                font.pixelSize: app.fs * 0.9
-                font.bold: true
+            spacing: app.fs * 0.4
+            Boton {
+                fs: app.fs
+                alto: barra.height * 0.8
+                texto: app.efectosActivos ? "FX SÍ" : "FX NO"
+                onTocado: app.efectosActivos = !app.efectosActivos
             }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: {
+            Boton {
+                fs: app.fs
+                alto: barra.height * 0.8
+                texto: app.modoFlauta ? "FLAUTA" : "TECLADO"
+                onTocado: {
                     app.callarTodo()
                     app.modoFlauta = !app.modoFlauta
                 }
             }
-            Accessible.role: Accessible.Button
-            Accessible.name: txtModo.text + ". Tocar para cambiar de modo"
-            Accessible.onPressAction: { app.callarTodo(); app.modoFlauta = !app.modoFlauta }
         }
     }
 

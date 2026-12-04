@@ -18,7 +18,19 @@ La pantalla está dividida en 2 mitades (en Android, a pantalla completa):
 
 El botón de arriba a la derecha cambia de modo.
 
+## Efectos con los sensores
+
+- **Inclinación (acelerómetro):** con el celular acostado, pantalla arriba,
+  suena limpio. Cuanto más se desnivela, más distorsionado.
+- **Brújula:** apuntando al norte suena limpio. Cuanto más se aleja del norte,
+  más ondulante y desafinado (con una octava más grave de fondo).
+
+El botón **FX** prende o apaga los efectos. Arriba se ven los grados de
+inclinación y de desvío del norte. Necesita una versión de Runik compilada con
+`QT += sensors`; con una versión anterior la app funciona igual, sin efectos.
+
 ## Sonidos
 
-Los WAV de `sonidos/` se generan con `python3 herramientas/generar_sonidos.py`
+Cada nota tiene 3 capas (limpia, `_dist` y `_mod`) que suenan juntas; los
+sensores cambian el volumen de cada una. Los WAV de `sonidos/` se generan con `python3 herramientas/generar_sonidos.py`
 (necesita numpy). Ahí se pueden cambiar las notas o el timbre.

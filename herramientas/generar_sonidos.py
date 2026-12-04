@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-# Genera los 8 WAV de tono tipo flauta que usa main.qml (carpeta sonidos/).
+# Genera los WAV que usa main.qml (carpeta sonidos/). Por cada nota hay 3 capas:
+#   <nota>.wav       flauta limpia
+#   <nota>_dist.wav  saturada/distorsionada (se mezcla según la inclinación)
+#   <nota>_mod.wav   ondulante, desafinada y con sub-octava (según la brújula)
 # Cada archivo es un bucle continuo: tiene un número entero de ciclos de la
 # nota y del trémolo, así se puede repetir sin cortes con SoundEffect.Infinite.
 # Uso: python3 herramientas/generar_sonidos.py
@@ -54,13 +57,31 @@ for nombre, f in NOTAS:
     ruido /= np.max(np.abs(ruido)) + 1e-9
     onda += 0.06 * ruido
 
-    onda = onda / np.max(np.abs(onda)) * VOLUMEN
-    datos = (onda * 32767).astype("<i2").tobytes()
+    def guardar(sufijo, senal):
+        senal = senal / (np.max(np.abs(senal)) + 1e-9) * VOLUMEN
+        datos = (senal * 32767).astype("<i2").tobytes()
+        ruta = os.path.join(carpeta, nombre + sufijo + ".wav")
+        with wave.open(ruta, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(SR)
+            w.writeframes(datos)
+        print(ruta, f"{f_real:.2f} Hz", n, "muestras")
 
-    ruta = os.path.join(carpeta, nombre + ".wav")
-    with wave.open(ruta, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(SR)
-        w.writeframes(datos)
-    print(ruta, f"{f_real:.2f} Hz", n, "muestras")
+    limpia = onda / np.max(np.abs(onda))
+    guardar("", limpia)
+
+    # Distorsión: ganancia fuerte + recorte asimétrico (tipo pedal overdrive)
+    d = np.tanh(6.0 * limpia + 0.3) - np.tanh(0.3)
+    d = np.clip(d * 1.3, -0.85, 0.95)
+    guardar("_dist", d)
+
+    # Modulada: dos voces desafinadas que "baten" + sub-octava + trémolo rápido.
+    # Todas las frecuencias tienen un número entero de ciclos en el bucle.
+    f_desaf = (ciclos + 4) / largo           # 4 batidos por segundo aprox.
+    f_sub = (ciclos // 2) / largo            # una octava abajo
+    m = (np.sin(2 * np.pi * f_real * t) + 0.8 * np.sin(2 * np.pi * f_desaf * t)
+         + 0.6 * np.sin(2 * np.pi * f_sub * t) + 0.25 * np.sin(2 * np.pi * 3 * f_desaf * t))
+    trem_rapido = max(1, round(11 * largo))
+    m *= 0.6 + 0.4 * np.sin(2 * np.pi * trem_rapido * t / largo)
+    guardar("_mod", m)
