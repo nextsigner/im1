@@ -1,6 +1,4 @@
 import QtQuick
-import QtQuick.Controls
-import QtMultimedia
 
 // IM1 - Instrumento musical tipo flauta para Runik.
 // 8 zonas táctiles: se sostiene el celular con los pulgares por detrás
@@ -30,10 +28,14 @@ Window {
     property int notaFlauta: -1
 
     // ---------- Efectos por sensores ----------
-    // Inclinación (acelerómetro): celular acostado pantalla arriba = limpio;
-    // cuanto más se desnivela, más se mezcla la capa distorsionada.
-    // Brújula: apuntando al norte = limpio; cuanto más se aleja del norte,
-    // más se mezcla la capa ondulante.
+    // Con el plugin de FluidSynth los sensores cambian la tonalidad:
+    //   Inclinación: celular acostado pantalla arriba = nota justa; cuanto más se
+    //     desnivela, más sube, de a poco, hasta "maxInclinacion" semitonos.
+    //   Norte: apuntando al norte = DO mayor; cada 30 grados de desvío baja
+    //     toda la flauta 1 semitono, hasta 6 apuntando al sur.
+    // Sin el plugin se usan los WAV, y los sensores mezclan capas (SonidosWav.qml).
+    readonly property real maxInclinacion: 2
+    readonly property real gradosPorSemitono: 30
     property bool efectosActivos: true
     property real inclinacion: 0     // 0 a 90 grados (o más si está boca abajo)
     property real desvioNorte: 0     // 0 a 180 grados
@@ -43,15 +45,83 @@ Window {
     property var acel: null
     property var brujula: null
 
-    // Cantidad de cada efecto, de 0 a 1 (con una zona muerta para que
-    // quieto y al norte suene limpio)
-    property real cantDist: efectosActivos && hayAcel ? Math.min(1, Math.max(0, (inclinacion - 5) / 40)) : 0
-    property real cantMod: efectosActivos && hayBrujula ? Math.min(1, Math.max(0, (desvioNorte - 10) / 110)) : 0
-    property real wLimpio: (1 - cantDist) * (1 - cantMod)
-    property real wDist: cantDist * (1 - 0.5 * cantMod)
-    property real wMod: cantMod * (1 - 0.5 * cantDist)
+    property real subida: efectosActivos && hayAcel
+                          ? Math.min(1, Math.max(0, (inclinacion - 5) / 40)) * maxInclinacion : 0
+    property int pasosNorte: 0       // semitonos según el norte, 0 a 6
+    property int bajada: efectosActivos && hayBrujula ? pasosNorte : 0
+    property real tono: subida - bajada
+    onTonoChanged: if (sinte) sinte.afinar(canal, tono)
 
-    Component.onCompleted: crearSensores()
+    // Cambia de semitono recién al pasar bien la mitad, así la brújula no lo hace temblar
+    onDesvioNorteChanged: {
+        let t = desvioNorte / gradosPorSemitono
+        if (Math.abs(t - pasosNorte) > 0.62) pasosNorte = Math.round(t)
+    }
+
+    // ---------- Sintetizador (plugin de FluidSynth) ----------
+    readonly property string nombrePlugin: "runik-fluidsynth-plugin"
+    readonly property int canal: 16      // canales 16 a 31: para tocar en vivo
+    readonly property var notasMidi: [72, 74, 76, 77, 79, 81, 83, 84]   // DO5 a DO6
+    readonly property var instrumentos: [
+        { nombre: "FLAUTA", programa: 73 }, { nombre: "DULCE", programa: 74 },
+        { nombre: "ZAMPOÑA", programa: 75 }, { nombre: "JAPONESA", programa: 77 },
+        { nombre: "SILBIDO", programa: 78 }, { nombre: "OCARINA", programa: 79 }]
+    property int instrumento: 0
+    property var sinte: null
+    property string avisoPlugin: ""
+
+    onInstrumentoChanged: if (sinte) { callarTodo(); sinte.programa(canal, instrumentos[instrumento].programa) }
+
+    Component.onCompleted: {
+        crearSensores()
+        iniciarPlugin()
+    }
+
+    // Si el plugin no está o no carga, se descarga; mientras tanto (o si falla)
+    // se puede tocar igual con los WAV.
+    function iniciarPlugin() {
+        if (typeof plugins === 'undefined') {
+            avisoPlugin = "Sonido básico: falta la APK nueva de Runik"
+            return
+        }
+        if (plugins.cargar(nombrePlugin)) {
+            crearSinte()
+            return
+        }
+        avisoPlugin = "Descargando el sintetizador..."
+        plugins.progreso.connect(function (nombre, recibido, total) {
+            if (nombre === app.nombrePlugin)
+                app.avisoPlugin = "Descargando el sintetizador: " + (recibido / 1048576).toFixed(1) + " MB"
+        })
+        plugins.instalado.connect(function (nombre, ok, error) {
+            if (nombre !== app.nombrePlugin || app.sinte) return
+            if (ok) app.crearSinte()
+            else app.avisoPlugin = "Sonido básico: " + error
+        })
+        plugins.instalar(nombrePlugin)
+    }
+
+    function crearSinte() {
+        let s = null
+        try {
+            s = Qt.createQmlObject('import runik.FluidSynth; FluidSynth { }', app, 'sinte')
+        } catch (e) {
+            avisoPlugin = "Sonido básico: " + e
+            return
+        }
+        s.soundFont = plugins.carpeta(nombrePlugin) + "/soundfonts/TimGM6mb.sf2"
+        if (!s.listo) {
+            avisoPlugin = "Sonido básico: " + s.error
+            s.destroy()
+            return
+        }
+        s.volumen = 0.8
+        s.programa(canal, instrumentos[instrumento].programa)
+        s.afinar(canal, tono)
+        callarTodo()     // lo que estuviera sonando con los WAV
+        sinte = s
+        avisoPlugin = ""
+    }
 
     // Los sensores se crean en tiempo de ejecución: si Runik todavía no trae
     // Qt Sensors, la app igual funciona (sin efectos) y lo avisa arriba.
@@ -90,87 +160,34 @@ Window {
     }
 
     function textoSensores() {
-        let s0 = sonidos.objectAt(0)
-        if (s0 && s0.limpio.status === SoundEffect.Error) return "ERROR AL CARGAR LOS SONIDOS"
+        if (avisoPlugin !== "") return avisoPlugin
+        if (!sinte && wav.item && wav.item.error) return "ERROR AL CARGAR LOS SONIDOS"
         if (faltaModulo) return "SIN SENSORES (actualizar Runik)"
         if (!efectosActivos) return "EFECTOS APAGADOS"
         let t = []
-        t.push(hayAcel ? "INCL " + Math.round(inclinacion) + "°" : "INCL --")
-        t.push(hayBrujula ? "NORTE " + Math.round(desvioNorte) + "°" : "NORTE --")
+        t.push(hayAcel ? "INCL " + Math.round(inclinacion) + "°" + (sinte ? " (+" + subida.toFixed(1) + ")" : "") : "INCL --")
+        t.push(hayBrujula ? "NORTE " + Math.round(desvioNorte) + "°" + (sinte ? " (-" + bajada + ")" : "") : "NORTE --")
         return t.join("   ")
     }
 
     // ---------- Sonidos ----------
-    // Cada nota tiene 3 capas que suenan juntas; los sensores cambian el
-    // volumen de cada capa.
-    function ruta(i, sufijo) {
-        return Qt.resolvedUrl("sonidos/" + archivos[i] + sufijo + ".wav")
-    }
-
-    Instantiator {
-        id: sonidos
-        model: 8
-        delegate: QtObject {
-            id: nota
-            // envolvente: queda en 1; al soltar baja a 0 y vuelve a 1 al parar
-            // (igual que la primera versión, que sonaba bien)
-            property real nivel: 1.0
-
-            property SoundEffect limpio: SoundEffect {
-                source: app.ruta(index, "")
-                loops: SoundEffect.Infinite
-                volume: nota.nivel * app.wLimpio
-            }
-            property SoundEffect dist: SoundEffect {
-                source: app.ruta(index, "_dist")
-                loops: SoundEffect.Infinite
-                volume: nota.nivel * app.wDist
-            }
-            property SoundEffect modulada: SoundEffect {
-                source: app.ruta(index, "_mod")
-                loops: SoundEffect.Infinite
-                volume: nota.nivel * app.wMod
-            }
-            // Bajada corta de volumen al soltar, para que no haga "click"
-            property NumberAnimation apagar: NumberAnimation {
-                target: nota
-                property: "nivel"
-                to: 0.0
-                duration: 70
-                onFinished: nota.parar()
-            }
-
-            function arrancar() {
-                apagar.stop()
-                nivel = 1.0
-                if (!limpio.playing) limpio.play()
-                // Las capas de efecto solo arrancan si hay sensores funcionando
-                if (app.hayAcel && !dist.playing) dist.play()
-                if (app.hayBrujula && !modulada.playing) modulada.play()
-            }
-            function parar() {
-                limpio.stop()
-                dist.stop()
-                modulada.stop()
-                nivel = 1.0
-            }
-            function sonando() {
-                return limpio.playing || dist.playing || modulada.playing
-            }
-        }
+    // Sonido de reserva con archivos WAV: solo se carga si no está el plugin
+    Loader {
+        id: wav
+        active: app.sinte === null
+        source: "SonidosWav.qml"
+        onLoaded: item.instrumento = app
     }
 
     function sonar(i) {
-        let s = sonidos.objectAt(i)
-        if (!s) return
-        s.arrancar()
+        if (sinte) sinte.tocar(canal, notasMidi[i], 105)
+        else if (wav.item) wav.item.sonar(i)
         marcarSonando(i, true)
     }
 
     function callar(i) {
-        let s = sonidos.objectAt(i)
-        if (!s) return
-        if (s.sonando()) s.apagar.start()
+        if (sinte) sinte.soltar(canal, notasMidi[i])
+        else if (wav.item) wav.item.callar(i)
         marcarSonando(i, false)
     }
 
@@ -182,6 +199,7 @@ Window {
 
     function callarTodo() {
         for (let i = 0; i < 8; i++) callar(i)
+        if (sinte) sinte.callar()
         notaFlauta = -1
         tapadas = [false, false, false, false, false, false, false, false]
     }
@@ -262,14 +280,16 @@ Window {
     Rectangle {
         id: barra
         width: parent.width
-        height: app.fs * 2.0
+        // Vertical: textos arriba y botones abajo. Apaisado: todo en una línea
+        property real altoBoton: app.fs * 1.6
+        height: app.apaisado ? app.fs * 2.0 : app.fs * 4.8
         color: 'black'
 
         Column {
             anchors.left: parent.left
             anchors.leftMargin: app.fs * 0.5
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - botones.width - app.fs * 1.5
+            y: app.apaisado ? (barra.height - height) / 2 : app.fs * 0.2
+            width: parent.width - app.fs - (app.apaisado ? botones.width + app.fs * 0.5 : 0)
             Text {
                 width: parent.width
                 text: app.textoNotas()
@@ -286,7 +306,11 @@ Window {
                 color: 'white'
                 font.pixelSize: app.fs * 0.6
                 font.bold: true
+                wrapMode: Text.WordWrap
+                maximumLineCount: app.apaisado ? 1 : 2
                 elide: Text.ElideRight
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
         }
 
@@ -294,18 +318,25 @@ Window {
             id: botones
             anchors.right: parent.right
             anchors.rightMargin: app.fs * 0.5
-            anchors.verticalCenter: parent.verticalCenter
+            y: app.apaisado ? (barra.height - height) / 2 : barra.height - height - app.fs * 0.25
             spacing: app.fs * 0.4
             Boton {
+                visible: app.sinte !== null
                 fs: app.fs
-                alto: barra.height * 0.8
+                alto: barra.altoBoton
+                texto: app.instrumentos[app.instrumento].nombre
+                onTocado: app.instrumento = (app.instrumento + 1) % app.instrumentos.length
+            }
+            Boton {
+                fs: app.fs
+                alto: barra.altoBoton
                 texto: app.efectosActivos ? "FX SÍ" : "FX NO"
                 onTocado: app.efectosActivos = !app.efectosActivos
             }
             Boton {
                 fs: app.fs
-                alto: barra.height * 0.8
-                texto: app.modoFlauta ? "FLAUTA" : "TECLADO"
+                alto: barra.altoBoton
+                texto: app.modoFlauta ? "AGUJEROS" : "TECLADO"
                 onTocado: {
                     app.callarTodo()
                     app.modoFlauta = !app.modoFlauta
