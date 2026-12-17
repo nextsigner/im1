@@ -28,6 +28,19 @@ Mientras se descarga, o si no se puede cargar, im1 funciona igual con los WAV de
     desde la 1 (1 a 4 a la izquierda, 5 a 8 a la derecha): las 8 = DO, 7 = RE, 6 = MI,
     5 = FA, 4 = SOL, 3 = LA, 2 = SI, 1 = DO agudo. Suena una sola nota a la vez.
 
+## Tutorial
+
+El botón **TUTORIAL** (aparece cuando está cargado FluidSynth) enseña a tocar **Feliz cumpleaños** y
+el estribillo de **Jingle Bells**:
+
+- La zona que hay que tocar se marca en **rojo**. Al tocarla suena y se marca la siguiente.
+- Las otras zonas no suenan ni hacen avanzar. Si la nota se repite, hay que soltar y tocar otra vez.
+- Arriba se ve por qué nota va y las 3 que siguen.
+- Los sensores no cambian la tonalidad durante el tutorial.
+- En Feliz cumpleaños la zona SI dice SIb (si bemol) y suena medio tono más abajo, que es la nota de la canción.
+
+Para agregar canciones: la lista `canciones` de `main.qml`.
+
 ## Los sensores cambian la tonalidad
 
 - **Inclinación (acelerómetro):** con el celular acostado, pantalla arriba, la nota es justa.

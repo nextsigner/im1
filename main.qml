@@ -45,10 +45,10 @@ Window {
     property var acel: null
     property var brujula: null
 
-    property real subida: efectosActivos && hayAcel
+    property real subida: efectosActivos && hayAcel && !cancion
                           ? Math.min(1, Math.max(0, (inclinacion - 5) / 40)) * maxInclinacion : 0
     property int pasosNorte: 0       // semitonos según el norte, 0 a 6
-    property int bajada: efectosActivos && hayBrujula ? pasosNorte : 0
+    property int bajada: efectosActivos && hayBrujula && !cancion ? pasosNorte : 0
     property real tono: subida - bajada
     onTonoChanged: if (sinte) sinte.afinar(canal, tono)
 
@@ -170,6 +170,45 @@ Window {
         return t.join("   ")
     }
 
+    // ---------- Tutorial ----------
+    // Marca en rojo la zona que hay que tocar. Solo suena esa: al tocarla pasa a la
+    // siguiente. Las notas son números de zona, de 0 (DO) a 7 (DO'). Con
+    // "siBemol" la zona SI suena medio tono más abajo, como pide esa canción.
+    // En el tutorial los sensores no cambian la tonalidad.
+    readonly property var canciones: [
+        { nombre: "FELIZ CUMPLEAÑOS", siBemol: true,        // en FA mayor
+          notas: [0,0,1,0,3,2,  0,0,1,0,4,3,  0,0,7,5,3,2,1,  6,6,5,3,4,3] },
+        { nombre: "JINGLE BELLS", siBemol: false,           // el estribillo, en DO mayor
+          notas: [2,2,2, 2,2,2, 2,4,0,1,2,  3,3,3,3,3,2,2,2,2,1,1,2,1,4,
+                  2,2,2, 2,2,2, 2,4,0,1,2,  3,3,3,3,3,2,2,2,2,4,4,3,1,0] }]
+    property bool eligiendo: false      // se ve la lista de canciones
+    property var cancion: null          // la que se está aprendiendo
+    property int paso: 0
+    property bool completa: cancion !== null && paso >= cancion.notas.length
+    property int esperada: cancion && !completa ? cancion.notas[paso] : -1
+
+    function empezarCancion(c) {
+        callarTodo()
+        modoFlauta = false
+        paso = 0
+        cancion = c
+        eligiendo = false
+    }
+    function salirTutorial() {
+        callarTodo()
+        cancion = null
+        paso = 0
+        eligiendo = false
+    }
+    function esSiBemol(i) { return i === 6 && cancion !== null && cancion.siBemol }
+    function nombreNota(i) { return esSiBemol(i) ? "SIb" : nombres[i] }
+    function notaMidi(i) { return notasMidi[i] - (esSiBemol(i) ? 1 : 0) }
+    function textoTutorial() {
+        if (completa) return "¡MUY BIEN!"
+        let sigue = cancion.notas.slice(paso + 1, paso + 4).map(nombreNota).join(" ")
+        return "NOTA " + (paso + 1) + " DE " + cancion.notas.length + (sigue ? "   SIGUE: " + sigue : "")
+    }
+
     // ---------- Sonidos ----------
     // Sonido de reserva con archivos WAV: solo se carga si no está el plugin
     Loader {
@@ -180,13 +219,13 @@ Window {
     }
 
     function sonar(i) {
-        if (sinte) sinte.tocar(canal, notasMidi[i], 105)
+        if (sinte) sinte.tocar(canal, notaMidi(i), 105)
         else if (wav.item) wav.item.sonar(i)
         marcarSonando(i, true)
     }
 
     function callar(i) {
-        if (sinte) sinte.soltar(canal, notasMidi[i])
+        if (sinte) sinte.soltar(canal, notaMidi(i))
         else if (wav.item) wav.item.callar(i)
         marcarSonando(i, false)
     }
@@ -219,7 +258,14 @@ Window {
             if (p.pressed) nuevas[zonaEn(p.x, p.y)] = true
         }
 
-        if (!modoFlauta) {
+        if (cancion) {
+            for (let i = 0; i < 8; i++) {
+                if (nuevas[i] && !tapadas[i] && i === esperada) {
+                    sonar(i)
+                    paso++
+                } else if (!nuevas[i] && sonando[i]) callar(i)
+            }
+        } else if (!modoFlauta) {
             for (let i = 0; i < 8; i++) {
                 if (nuevas[i] && !tapadas[i]) sonar(i)
                 else if (!nuevas[i] && tapadas[i]) callar(i)
@@ -244,7 +290,7 @@ Window {
 
     function textoNotas() {
         let t = []
-        for (let i = 0; i < 8; i++) if (sonando[i]) t.push(nombres[i])
+        for (let i = 0; i < 8; i++) if (sonando[i]) t.push(nombreNota(i))
         return t.length ? t.join(" ") : "—"
     }
 
@@ -282,7 +328,7 @@ Window {
         width: parent.width
         // Vertical: textos arriba y botones abajo. Apaisado: todo en una línea
         property real altoBoton: app.fs * 1.6
-        height: app.apaisado ? app.fs * 2.0 : app.fs * 4.8
+        height: app.apaisado ? app.fs * 2.0 : app.cancion ? app.fs * 4.8 : app.fs * 6.6
         color: 'black'
 
         Column {
@@ -292,17 +338,17 @@ Window {
             width: parent.width - app.fs - (app.apaisado ? botones.width + app.fs * 0.5 : 0)
             Text {
                 width: parent.width
-                text: app.textoNotas()
+                text: app.cancion ? app.cancion.nombre : app.textoNotas()
                 color: 'white'
                 font.pixelSize: app.fs * 0.95
                 font.bold: true
                 elide: Text.ElideRight
                 Accessible.role: Accessible.StaticText
-                Accessible.name: "Sonando: " + text
+                Accessible.name: (app.cancion ? "Tutorial: " : "Sonando: ") + text
             }
             Text {
                 width: parent.width
-                text: app.textoSensores()
+                text: app.cancion ? app.textoTutorial() : app.textoSensores()
                 color: 'white'
                 font.pixelSize: app.fs * 0.6
                 font.bold: true
@@ -314,14 +360,16 @@ Window {
             }
         }
 
-        Row {
+        Grid {
             id: botones
+            columns: app.apaisado ? 4 : 2
+            horizontalItemAlignment: Grid.AlignRight
             anchors.right: parent.right
             anchors.rightMargin: app.fs * 0.5
             y: app.apaisado ? (barra.height - height) / 2 : barra.height - height - app.fs * 0.25
             spacing: app.fs * 0.4
             Boton {
-                visible: app.sinte !== null
+                visible: app.sinte !== null && !app.cancion
                 fs: app.fs
                 alto: barra.altoBoton
                 texto: app.instrumentos[app.instrumento].nombre
@@ -330,17 +378,40 @@ Window {
             Boton {
                 fs: app.fs
                 alto: barra.altoBoton
+                visible: !app.cancion
                 texto: app.efectosActivos ? "FX SÍ" : "FX NO"
                 onTocado: app.efectosActivos = !app.efectosActivos
             }
             Boton {
                 fs: app.fs
                 alto: barra.altoBoton
+                visible: !app.cancion
                 texto: app.modoFlauta ? "AGUJEROS" : "TECLADO"
                 onTocado: {
                     app.callarTodo()
                     app.modoFlauta = !app.modoFlauta
                 }
+            }
+            Boton {
+                visible: app.sinte !== null && !app.cancion
+                fs: app.fs
+                alto: barra.altoBoton
+                texto: "TUTORIAL"
+                onTocado: { app.callarTodo(); app.eligiendo = true }
+            }
+            Boton {
+                visible: app.cancion !== null
+                fs: app.fs
+                alto: barra.altoBoton
+                texto: "DE NUEVO"
+                onTocado: app.empezarCancion(app.cancion)
+            }
+            Boton {
+                visible: app.cancion !== null
+                fs: app.fs
+                alto: barra.altoBoton
+                texto: "SALIR"
+                onTocado: app.salirTutorial()
             }
         }
     }
@@ -378,13 +449,14 @@ Window {
                                 anchors.rightMargin: mitad.col === 0 ? app.fs * 0.4 : Math.max(3, app.fs * 0.12)
                                 radius: app.fs * 0.3
                                 property bool activa: app.tapadas[parent.zona]
-                                color: activa ? 'white' : 'black'
+                                property bool pedida: app.esperada === parent.zona
+                                color: activa ? 'white' : pedida ? '#d00000' : 'black'
                                 border.color: 'white'
                                 border.width: Math.max(2, app.fs * 0.1)
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: app.modoFlauta ? String(parent.parent.zona + 1) : app.nombres[parent.parent.zona]
+                                    text: app.modoFlauta ? String(parent.parent.zona + 1) : app.nombreNota(parent.parent.zona)
                                     color: rect.activa ? 'black' : 'white'
                                     font.pixelSize: app.fs * 1.5
                                     font.bold: true
@@ -398,6 +470,7 @@ Window {
 
         MultiPointTouchArea {
             id: toque
+            enabled: !cartel.visible
             anchors.fill: parent
             minimumTouchPoints: 1
             maximumTouchPoints: 10
@@ -409,6 +482,61 @@ Window {
             onUpdated: app.recalcular()
             onReleased: app.recalcular()
             onCanceled: app.callarTodo()
+        }
+    }
+
+    // ---------- Lista de canciones y final del tutorial ----------
+    Rectangle {
+        id: cartel
+        // El final espera a que se suelte la última nota
+        property bool fin: app.completa && app.sonando.indexOf(true) < 0 && app.tapadas.indexOf(true) < 0
+        anchors.fill: parent
+        visible: app.eligiendo || fin
+        color: 'black'
+        MouseArea { anchors.fill: parent }   // que no se toque lo de atrás
+
+        Column {
+            anchors.centerIn: parent
+            width: parent.width - app.fs * 2
+            spacing: app.fs * 0.7
+            Text {
+                width: parent.width
+                text: cartel.fin && !app.eligiendo ? "¡MUY BIEN!" : "¿QUÉ CANCIÓN?"
+                color: 'white'
+                font.pixelSize: app.fs * 1.3
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+            Boton {
+                visible: cartel.fin && !app.eligiendo
+                anchors.horizontalCenter: parent.horizontalCenter
+                fs: app.fs * 1.3
+                alto: app.fs * 2.4
+                texto: "DE NUEVO"
+                onTocado: app.empezarCancion(app.cancion)
+            }
+            Repeater {
+                model: app.canciones
+                Boton {
+                    required property var modelData
+                    visible: !app.cancion || modelData.nombre !== app.cancion.nombre
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    fs: app.fs * 1.3
+                    alto: app.fs * 2.4
+                    texto: modelData.nombre
+                    onTocado: app.empezarCancion(modelData)
+                }
+            }
+            Boton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                fs: app.fs * 1.3
+                alto: app.fs * 2.4
+                texto: "SALIR"
+                onTocado: app.salirTutorial()
+            }
         }
     }
 
