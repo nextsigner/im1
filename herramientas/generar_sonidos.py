@@ -24,6 +24,15 @@ NOTAS = [
     ("la",       880.00),
     ("si",       987.77),
     ("do_agudo", 1046.50),
+    # Las demás de las 16 teclas (al final, para no cambiar las de arriba)
+    ("do_grave", 261.63),
+    ("re_grave", 293.66),
+    ("mi_grave", 329.63),
+    ("fa_grave", 349.23),
+    ("sol_grave", 392.00),
+    ("la_grave", 440.00),
+    ("si_grave", 493.88),
+    ("re_agudo", 1174.66),
 ]
 
 # Armónicos de una flauta: fundamental fuerte, pocos armónicos.

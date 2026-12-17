@@ -1,38 +1,53 @@
 import QtQuick
+import "canciones.js" as Canciones
+import "instrumentos.js" as Instrumentos
 
-// IM1 - Instrumento musical tipo flauta para Runik.
-// 8 zonas táctiles: se sostiene el celular con los pulgares por detrás
-// y se toca con 4 dedos de cada mano sobre la pantalla.
-// Pantalla dividida en 2: mitad izquierda = notas graves (mano izquierda),
-// mitad derecha = notas agudas (mano derecha). 4 zonas por mitad, de arriba abajo.
+// IM1 - Instrumento musical para Runik.
+// 16 teclas: 8 en la columna izquierda (graves) y 8 en la derecha (agudas), de
+// arriba abajo. Se sostiene el celular con los pulgares por detrás, siempre vertical.
+// Candado cerrado: solo las teclas. Candado abierto: menú y teclas para probar sonidos.
 Window {
     id: app
-    width: Qt.platform.os === 'android' ? 640 : 1000
-    height: Qt.platform.os === 'android' ? 480 : 600
+    visible: true
+    width: 480
+    height: 960
     visibility: Qt.platform.os === 'android' ? Window.FullScreen : Window.Windowed
-    title: "IM1 Flauta"
+    title: "IM1"
     color: 'black'
 
-    property bool apaisado: width > height
-    property int fs: Math.min(width, height) * 0.07
+    property int fs: pantalla.width * 0.065
 
-    // false = modo teclado (cada zona una nota, se pueden tocar varias juntas)
-    // true  = modo flauta (la cantidad de zonas tapadas seguidas desde la 1 elige la nota)
-    property bool modoFlauta: false
+    property bool candadoCerrado: false
+    // false = modo teclado (cada tecla una nota, se pueden tocar varias juntas)
+    // true  = modo agujeros (8 zonas; las tapadas seguidas desde la 1 eligen la nota)
+    property bool modoAgujeros: false
 
-    readonly property var nombres: ["DO", "RE", "MI", "FA", "SOL", "LA", "SI", "DO'"]
-    readonly property var archivos: ["do", "re", "mi", "fa", "sol", "la", "si", "do_agudo"]
+    readonly property var nombres: ["DO", "RE", "MI", "FA", "SOL", "LA", "SI"]
+    readonly property var notasMidi: [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84, 86]
+    readonly property int filas: modoAgujeros ? 4 : 8      // por columna
+    readonly property int primeraAgujeros: 7               // el modo agujeros toca de DO' a DO''
 
-    property var tapadas: [false, false, false, false, false, false, false, false]
-    property var sonando: [false, false, false, false, false, false, false, false]
-    property int notaFlauta: -1
+    property var tapadas: lista(false)      // zonas con un dedo encima
+    property var sonando: lista(false)      // notas que suenan
+    property var alteradas: lista(0)        // semitonos de más o de menos con que suenan
+    property int notaAgujeros: -1
 
-    // ---------- Efectos por sensores ----------
+    function lista(v) { return Array(16).fill(v) }
+
+    // ---------- Siempre vertical ----------
+    // Runik nuevo le pide a Android que no gire la pantalla. Con uno anterior, si el
+    // sistema la gira, se gira el contenido al revés para que quede igual.
+    readonly property bool fijaOrientacion: typeof dispositivo !== 'undefined'
+                                            && typeof dispositivo.orientacion === 'function'
+    onWidthChanged: callarTodo()
+    onClosing: if (fijaOrientacion) dispositivo.orientacion("libre")
+
+    // ---------- Sensores ----------
     // Con el plugin de FluidSynth los sensores cambian la tonalidad:
     //   Inclinación: celular acostado pantalla arriba = nota justa; cuanto más se
     //     desnivela, más sube, de a poco, hasta "maxInclinacion" semitonos.
     //   Norte: apuntando al norte = DO mayor; cada 30 grados de desvío baja
-    //     toda la flauta 1 semitono, hasta 6 apuntando al sur.
+    //     todo 1 semitono, hasta 6 apuntando al sur.
     // Sin el plugin se usan los WAV, y los sensores mezclan capas (SonidosWav.qml).
     readonly property real maxInclinacion: 2
     readonly property real gradosPorSemitono: 30
@@ -45,10 +60,10 @@ Window {
     property var acel: null
     property var brujula: null
 
-    property real subida: efectosActivos && hayAcel && !cancion
+    property real subida: efectosActivos && hayAcel && !enTutorial
                           ? Math.min(1, Math.max(0, (inclinacion - 5) / 40)) * maxInclinacion : 0
     property int pasosNorte: 0       // semitonos según el norte, 0 a 6
-    property int bajada: efectosActivos && hayBrujula && !cancion ? pasosNorte : 0
+    property int bajada: efectosActivos && hayBrujula && !enTutorial ? pasosNorte : 0
     property real tono: subida - bajada
     onTonoChanged: if (sinte) sinte.afinar(canal, tono)
 
@@ -58,21 +73,60 @@ Window {
         if (Math.abs(t - pasosNorte) > 0.62) pasosNorte = Math.round(t)
     }
 
+    // Los sensores se crean en tiempo de ejecución: si Runik no trae Qt Sensors,
+    // la app igual funciona (sin efectos) y lo avisa en el menú.
+    function crearSensores() {
+        try {
+            acel = Qt.createQmlObject(
+                'import QtSensors; Accelerometer { dataRate: 30; active: true }', app, 'acel')
+            acel.readingChanged.connect(function () {
+                let r = app.acel.reading
+                if (!r) return
+                let g = Math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z)
+                if (g < 0.5) return
+                let ang = Math.acos(Math.max(-1, Math.min(1, r.z / g))) * 180 / Math.PI
+                app.inclinacion = app.inclinacion * 0.7 + ang * 0.3
+                app.hayAcel = true
+            })
+        } catch (e) {
+            acel = null
+            faltaModulo = true
+        }
+        try {
+            brujula = Qt.createQmlObject(
+                'import QtSensors; Compass { dataRate: 20; active: true }', app, 'brujula')
+            brujula.readingChanged.connect(function () {
+                let r = app.brujula.reading
+                if (!r) return
+                let az = ((r.azimuth % 360) + 360) % 360
+                let d = az > 180 ? 360 - az : az
+                app.desvioNorte = app.desvioNorte * 0.7 + d * 0.3
+                app.hayBrujula = true
+            })
+        } catch (e) {
+            brujula = null
+            faltaModulo = true
+        }
+    }
+
     // ---------- Sintetizador (plugin de FluidSynth) ----------
     readonly property string nombrePlugin: "runik-fluidsynth-plugin"
     readonly property int canal: 16      // canales 16 a 31: para tocar en vivo
-    readonly property var notasMidi: [72, 74, 76, 77, 79, 81, 83, 84]   // DO5 a DO6
-    readonly property var instrumentos: [
-        { nombre: "FLAUTA", programa: 73 }, { nombre: "DULCE", programa: 74 },
-        { nombre: "ZAMPOÑA", programa: 75 }, { nombre: "JAPONESA", programa: 77 },
-        { nombre: "SILBIDO", programa: 78 }, { nombre: "OCARINA", programa: 79 }]
-    property int instrumento: 0
     property var sinte: null
     property string avisoPlugin: ""
+    property var instrumentos: []        // todos los del SoundFont: {banco, programa, nombre, texto}
+    property int instrumento: -1
 
-    onInstrumentoChanged: if (sinte) { callarTodo(); sinte.programa(canal, instrumentos[instrumento].programa) }
+    function elegirInstrumento(i) {
+        if (!sinte || instrumentos.length === 0) return
+        callarTodo()
+        instrumento = (i + instrumentos.length) % instrumentos.length
+        let x = instrumentos[instrumento]
+        sinte.programa(canal, x.programa, x.banco)
+    }
 
     Component.onCompleted: {
+        if (fijaOrientacion) dispositivo.orientacion("vertical")
         crearSensores()
         iniciarPlugin()
     }
@@ -116,97 +170,54 @@ Window {
             return
         }
         s.volumen = 0.8
-        s.programa(canal, instrumentos[instrumento].programa)
         s.afinar(canal, tono)
         callarTodo()     // lo que estuviera sonando con los WAV
         sinte = s
         avisoPlugin = ""
-    }
-
-    // Los sensores se crean en tiempo de ejecución: si Runik todavía no trae
-    // Qt Sensors, la app igual funciona (sin efectos) y lo avisa arriba.
-    function crearSensores() {
-        try {
-            acel = Qt.createQmlObject(
-                'import QtSensors; Accelerometer { dataRate: 30; active: true }', app, 'acel')
-            acel.readingChanged.connect(function () {
-                let r = app.acel.reading
-                if (!r) return
-                let g = Math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z)
-                if (g < 0.5) return
-                let ang = Math.acos(Math.max(-1, Math.min(1, r.z / g))) * 180 / Math.PI
-                app.inclinacion = app.inclinacion * 0.7 + ang * 0.3
-                app.hayAcel = true
-            })
-        } catch (e) {
-            acel = null
-            faltaModulo = true
-        }
-        try {
-            brujula = Qt.createQmlObject(
-                'import QtSensors; Compass { dataRate: 20; active: true }', app, 'brujula')
-            brujula.readingChanged.connect(function () {
-                let r = app.brujula.reading
-                if (!r) return
-                let az = ((r.azimuth % 360) + 360) % 360
-                let d = az > 180 ? 360 - az : az
-                app.desvioNorte = app.desvioNorte * 0.7 + d * 0.3
-                app.hayBrujula = true
-            })
-        } catch (e) {
-            brujula = null
-            faltaModulo = true
-        }
-    }
-
-    function textoSensores() {
-        if (avisoPlugin !== "") return avisoPlugin
-        if (!sinte && wav.item && wav.item.error) return "ERROR AL CARGAR LOS SONIDOS"
-        if (faltaModulo) return "SIN SENSORES (actualizar Runik)"
-        if (!efectosActivos) return "EFECTOS APAGADOS"
-        let t = []
-        t.push(hayAcel ? "INCL " + Math.round(inclinacion) + "°" + (sinte ? " (+" + subida.toFixed(1) + ")" : "") : "INCL --")
-        t.push(hayBrujula ? "NORTE " + Math.round(desvioNorte) + "°" + (sinte ? " (-" + bajada + ")" : "") : "NORTE --")
-        return t.join("   ")
+        instrumentos = s.instrumentos().map(function (x) {
+            return { banco: x.banco, programa: x.programa, texto: Instrumentos.nombre(x).toUpperCase() }
+        }).sort(function (a, b) { return a.banco - b.banco || a.programa - b.programa })
+        let flauta = instrumentos.findIndex(function (x) { return x.banco === 0 && x.programa === 73 })
+        elegirInstrumento(Math.max(0, flauta))
     }
 
     // ---------- Tutorial ----------
-    // Marca en rojo la zona que hay que tocar. Solo suena esa: al tocarla pasa a la
-    // siguiente. Las notas son números de zona, de 0 (DO) a 7 (DO'). Con
-    // "siBemol" la zona SI suena medio tono más abajo, como pide esa canción.
-    // En el tutorial los sensores no cambian la tonalidad.
-    readonly property var canciones: [
-        { nombre: "FELIZ CUMPLEAÑOS", siBemol: true,        // en FA mayor
-          notas: [0,0,1,0,3,2,  0,0,1,0,4,3,  0,0,7,5,3,2,1,  6,6,5,3,4,3] },
-        { nombre: "JINGLE BELLS", siBemol: false,           // el estribillo, en DO mayor
-          notas: [2,2,2, 2,2,2, 2,4,0,1,2,  3,3,3,3,3,2,2,2,2,1,1,2,1,4,
-                  2,2,2, 2,2,2, 2,4,0,1,2,  3,3,3,3,3,2,2,2,2,4,4,3,1,0] }]
-    property bool eligiendo: false      // se ve la lista de canciones
-    property var cancion: null          // la que se está aprendiendo
+    // Con el candado cerrado marca en rojo la tecla que hay que tocar. Solo suena
+    // esa: al tocarla pasa a la siguiente. Al abrir el candado queda en pausa.
+    // Los sensores no cambian la tonalidad. Las canciones están en canciones.js
+    property var notas: []              // de la canción elegida (vacío = sin tutorial)
+    property string cancion: ""
     property int paso: 0
-    property bool completa: cancion !== null && paso >= cancion.notas.length
-    property int esperada: cancion && !completa ? cancion.notas[paso] : -1
+    readonly property bool conCancion: notas.length > 0
+    readonly property bool enTutorial: conCancion && candadoCerrado
+    readonly property bool completa: conCancion && paso >= notas.length
+    readonly property int esperada: enTutorial && !completa ? notas[paso].tecla : -1
 
     function empezarCancion(c) {
         callarTodo()
-        modoFlauta = false
+        modoAgujeros = false
         paso = 0
-        cancion = c
-        eligiendo = false
+        cancion = c.nombre
+        notas = Canciones.leer(c.notas)
+        listaCanciones.visible = false
+        candadoCerrado = true
+    }
+    function deNuevo() {
+        callarTodo()
+        paso = 0
+        candadoCerrado = true
     }
     function salirTutorial() {
         callarTodo()
-        cancion = null
+        notas = []
+        cancion = ""
         paso = 0
-        eligiendo = false
+        candadoCerrado = false
     }
-    function esSiBemol(i) { return i === 6 && cancion !== null && cancion.siBemol }
-    function nombreNota(i) { return esSiBemol(i) ? "SIb" : nombres[i] }
-    function notaMidi(i) { return notasMidi[i] - (esSiBemol(i) ? 1 : 0) }
-    function textoTutorial() {
-        if (completa) return "¡MUY BIEN!"
-        let sigue = cancion.notas.slice(paso + 1, paso + 4).map(nombreNota).join(" ")
-        return "NOTA " + (paso + 1) + " DE " + cancion.notas.length + (sigue ? "   SIGUE: " + sigue : "")
+
+    function nombreNota(i) {
+        let alt = i === esperada ? notas[paso].alteracion : alteradas[i]
+        return nombres[i % 7] + (alt > 0 ? "#" : alt < 0 ? "b" : "") + "'".repeat(Math.floor(i / 7))
     }
 
     // ---------- Sonidos ----------
@@ -218,328 +229,477 @@ Window {
         onLoaded: item.instrumento = app
     }
 
-    function sonar(i) {
-        if (sinte) sinte.tocar(canal, notaMidi(i), 105)
+    function conValor(a, i, v) {
+        let b = a.slice()
+        b[i] = v
+        return b
+    }
+    function sonar(i, alteracion) {
+        if (sinte) sinte.tocar(canal, notasMidi[i] + alteracion, 105)
         else if (wav.item) wav.item.sonar(i)
-        marcarSonando(i, true)
+        alteradas = conValor(alteradas, i, alteracion)
+        sonando = conValor(sonando, i, true)
     }
-
     function callar(i) {
-        if (sinte) sinte.soltar(canal, notaMidi(i))
+        if (!sonando[i]) return
+        if (sinte) sinte.soltar(canal, notasMidi[i] + alteradas[i])
         else if (wav.item) wav.item.callar(i)
-        marcarSonando(i, false)
+        sonando = conValor(sonando, i, false)
+        alteradas = conValor(alteradas, i, 0)
     }
-
-    function marcarSonando(i, v) {
-        let a = sonando.slice()
-        a[i] = v
-        sonando = a
-    }
-
     function callarTodo() {
-        for (let i = 0; i < 8; i++) callar(i)
+        for (let i = 0; i < 16; i++) callar(i)
         if (sinte) sinte.callar()
-        notaFlauta = -1
-        tapadas = [false, false, false, false, false, false, false, false]
+        notaAgujeros = -1
+        tapadas = lista(false)
     }
 
     // ---------- Lógica de toques ----------
     function zonaEn(x, y) {
-        let col = x < zonas.width / 2 ? 0 : 1
-        let fila = Math.max(0, Math.min(3, Math.floor(y / (zonas.height / 4))))
-        return col * 4 + fila
+        let col = x < teclas.width / 2 ? 0 : 1
+        let fila = Math.max(0, Math.min(filas - 1, Math.floor(y / (teclas.height / filas))))
+        return col * filas + fila
     }
 
     function recalcular() {
-        let nuevas = [false, false, false, false, false, false, false, false]
+        let nuevas = lista(false)
         let pts = toque.touchPoints
         for (let k = 0; k < pts.length; k++) {
             let p = pts[k]
             if (p.pressed) nuevas[zonaEn(p.x, p.y)] = true
         }
 
-        if (cancion) {
-            for (let i = 0; i < 8; i++) {
+        if (enTutorial) {
+            for (let i = 0; i < 16; i++) {
                 if (nuevas[i] && !tapadas[i] && i === esperada) {
-                    sonar(i)
+                    sonar(i, notas[paso].alteracion)
                     paso++
-                } else if (!nuevas[i] && sonando[i]) callar(i)
+                } else if (!nuevas[i]) callar(i)
             }
-        } else if (!modoFlauta) {
-            for (let i = 0; i < 8; i++) {
-                if (nuevas[i] && !tapadas[i]) sonar(i)
-                else if (!nuevas[i] && tapadas[i]) callar(i)
+        } else if (!modoAgujeros) {
+            for (let i = 0; i < 16; i++) {
+                if (nuevas[i] && !tapadas[i]) sonar(i, 0)
+                else if (!nuevas[i]) callar(i)
             }
         } else {
-            let alguna = nuevas.indexOf(true) >= 0
             let nota = -1
-            if (alguna) {
+            if (nuevas.indexOf(true) >= 0) {
                 let n = 0
                 while (n < 8 && nuevas[n]) n++
                 // 8 tapadas = DO, 7 = RE ... 2 = SI, 1 o 0 = DO agudo
-                nota = n <= 1 ? 7 : 8 - n
+                nota = primeraAgujeros + (n <= 1 ? 7 : 8 - n)
             }
-            if (nota !== notaFlauta) {
-                if (notaFlauta >= 0) callar(notaFlauta)
-                if (nota >= 0) sonar(nota)
-                notaFlauta = nota
+            if (nota !== notaAgujeros) {
+                if (notaAgujeros >= 0) callar(notaAgujeros)
+                if (nota >= 0) sonar(nota, 0)
+                notaAgujeros = nota
             }
         }
         tapadas = nuevas
     }
 
+    // ---------- Textos del menú ----------
     function textoNotas() {
         let t = []
-        for (let i = 0; i < 8; i++) if (sonando[i]) t.push(nombreNota(i))
-        return t.length ? t.join(" ") : "—"
+        for (let i = 0; i < 16; i++) if (sonando[i]) t.push(nombreNota(i))
+        return t.length ? t.join(" ") : "PROBAR SONIDOS"
+    }
+    function textoEstado() {
+        if (avisoPlugin !== "") return avisoPlugin
+        if (!sinte && wav.item && wav.item.error) return "ERROR AL CARGAR LOS SONIDOS"
+        if (conCancion) return cancion + ": NOTA " + Math.min(paso + 1, notas.length) + " DE " + notas.length
+                               + ". Cerrá el candado para seguir."
+        if (faltaModulo) return "SIN SENSORES (actualizar Runik)"
+        if (!efectosActivos) return "SENSORES APAGADOS"
+        return (hayAcel ? "INCL " + Math.round(inclinacion) + "°" + (sinte ? " (+" + subida.toFixed(1) + ")" : "") : "INCL --")
+             + "   " + (hayBrujula ? "NORTE " + Math.round(desvioNorte) + "°" + (sinte ? " (-" + bajada + ")" : "") : "NORTE --")
     }
 
-    // ---------- Barra superior ----------
+    // ---------- Componentes ----------
     component Boton: Rectangle {
         id: boton
-        property alias texto: txt.text
-        property real fs: 20
-        property real alto: 40
+        property string texto: ""
+        property real tam: app.fs
         signal tocado()
-        width: txt.contentWidth + boton.fs * 1.0
-        height: boton.alto
-        radius: boton.fs * 0.3
-        color: 'black'
+        height: app.fs * 2.1
+        radius: app.fs * 0.3
+        color: zonaBoton.pressed ? 'white' : 'black'
         border.color: 'white'
-        border.width: Math.max(2, boton.fs * 0.1)
+        border.width: Math.max(2, app.fs * 0.1)
         Text {
-            id: txt
-            anchors.centerIn: parent
-            color: 'white'
-            font.pixelSize: boton.fs * 0.8
+            anchors.fill: parent
+            anchors.margins: app.fs * 0.3
+            text: boton.texto
+            color: zonaBoton.pressed ? 'black' : 'white'
+            font.pixelSize: boton.tam
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 10
             font.bold: true
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
         }
         MouseArea {
+            id: zonaBoton
             anchors.fill: parent
             onClicked: boton.tocado()
         }
         Accessible.role: Accessible.Button
-        Accessible.name: txt.text
+        Accessible.name: boton.texto
         Accessible.onPressAction: boton.tocado()
     }
 
-    Rectangle {
-        id: barra
-        width: parent.width
-        // Vertical: textos arriba y botones abajo. Apaisado: todo en una línea
-        property real altoBoton: app.fs * 1.6
-        height: app.apaisado ? app.fs * 2.0 : app.cancion ? app.fs * 4.8 : app.fs * 6.6
-        color: 'black'
+    component Titulo: Text {
+        width: parent ? parent.width : 0
+        color: 'white'
+        font.pixelSize: app.fs * 1.3
+        font.bold: true
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
 
-        Column {
-            anchors.left: parent.left
-            anchors.leftMargin: app.fs * 0.5
-            y: app.apaisado ? (barra.height - height) / 2 : app.fs * 0.2
-            width: parent.width - app.fs - (app.apaisado ? botones.width + app.fs * 0.5 : 0)
+    Item {
+        id: pantalla
+        property bool girar: Qt.platform.os === 'android' && app.width > app.height
+        anchors.centerIn: parent
+        width: girar ? app.height : app.width
+        height: girar ? app.width : app.height
+        rotation: !girar ? 0 : Screen.orientation === Qt.InvertedLandscapeOrientation ? 90 : -90
+
+        // ---------- Barra de arriba: con el candado cerrado, solo el candado ----------
+        Item {
+            id: barra
+            width: parent.width
+            height: app.fs * 2.6
+
             Text {
-                width: parent.width
-                text: app.cancion ? app.cancion.nombre : app.textoNotas()
+                visible: !app.candadoCerrado
+                anchors.left: parent.left
+                anchors.leftMargin: app.fs * 0.4
+                anchors.right: candado.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: app.textoNotas()
                 color: 'white'
-                font.pixelSize: app.fs * 0.95
+                font.pixelSize: app.fs * 1.1
                 font.bold: true
-                elide: Text.ElideRight
-                Accessible.role: Accessible.StaticText
-                Accessible.name: (app.cancion ? "Tutorial: " : "Sonando: ") + text
-            }
-            Text {
-                width: parent.width
-                text: app.cancion ? app.textoTutorial() : app.textoSensores()
-                color: 'white'
-                font.pixelSize: app.fs * 0.6
-                font.bold: true
-                wrapMode: Text.WordWrap
-                maximumLineCount: app.apaisado ? 1 : 2
                 elide: Text.ElideRight
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
+
+            Item {
+                id: candado
+                objectName: "candado"
+                anchors.right: parent.right
+                width: app.fs * 3
+                height: parent.height
+                // Arco: abierto se corre hacia un costado
+                Item {
+                    width: app.fs * 1.0
+                    height: app.fs * 0.9
+                    x: cuerpo.x + (app.candadoCerrado ? (cuerpo.width - width) / 2 : cuerpo.width * 0.68)
+                    y: cuerpo.y - height + 1
+                    clip: true
+                    Rectangle {
+                        width: parent.width
+                        height: parent.height * 2
+                        radius: width / 2
+                        color: 'transparent'
+                        border.color: 'white'
+                        border.width: app.fs * 0.22
+                    }
+                }
+                Rectangle {
+                    id: cuerpo
+                    x: (parent.width - width) / 2 - (app.candadoCerrado ? 0 : app.fs * 0.3)
+                    y: app.fs * 1.15
+                    width: app.fs * 1.5
+                    height: app.fs * 1.15
+                    radius: app.fs * 0.15
+                    color: 'white'
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: app.fs * 0.22
+                        height: app.fs * 0.5
+                        radius: width / 2
+                        color: 'black'
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: candado.cambiar()
+                }
+                function cambiar() {
+                    app.callarTodo()
+                    app.candadoCerrado = !app.candadoCerrado
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: app.candadoCerrado ? "Candado cerrado. Abrir el menú" : "Candado abierto. Dejar solo las teclas"
+                Accessible.onPressAction: cambiar()
+            }
         }
 
-        Grid {
-            id: botones
-            columns: app.apaisado ? 4 : 2
-            horizontalItemAlignment: Grid.AlignRight
-            anchors.right: parent.right
-            anchors.rightMargin: app.fs * 0.5
-            y: app.apaisado ? (barra.height - height) / 2 : barra.height - height - app.fs * 0.25
+        // ---------- Menú ----------
+        Column {
+            id: menu
+            visible: !app.candadoCerrado
+            anchors.top: barra.bottom
+            x: app.fs * 0.4
+            width: parent.width - app.fs * 0.8
             spacing: app.fs * 0.4
-            Boton {
-                visible: app.sinte !== null && !app.cancion
-                fs: app.fs
-                alto: barra.altoBoton
-                texto: app.instrumentos[app.instrumento].nombre
-                onTocado: app.instrumento = (app.instrumento + 1) % app.instrumentos.length
+            bottomPadding: app.fs * 0.3
+
+            Text {
+                width: parent.width
+                text: app.textoEstado()
+                color: 'white'
+                font.pixelSize: app.fs * 0.75
+                font.bold: true
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
-            Boton {
-                fs: app.fs
-                alto: barra.altoBoton
-                visible: !app.cancion
-                texto: app.efectosActivos ? "FX SÍ" : "FX NO"
-                onTocado: app.efectosActivos = !app.efectosActivos
+            Row {     // instrumento: anterior, lista completa, siguiente
+                visible: app.instrumentos.length > 0
+                spacing: app.fs * 0.4
+                Boton {
+                    width: app.fs * 2.4
+                    texto: "<"
+                    tam: app.fs * 1.4
+                    Accessible.name: "Instrumento anterior"
+                    onTocado: app.elegirInstrumento(app.instrumento - 1)
+                }
+                Boton {
+                    width: menu.width - app.fs * 5.6
+                    texto: app.instrumento >= 0 ? app.instrumentos[app.instrumento].texto : ""
+                    Accessible.name: "Instrumento: " + texto + ". Ver la lista"
+                    onTocado: {
+                        app.callarTodo()
+                        listaInstrumentos.visible = true
+                        vista.positionViewAtIndex(app.instrumento, ListView.Center)
+                    }
+                }
+                Boton {
+                    width: app.fs * 2.4
+                    texto: ">"
+                    tam: app.fs * 1.4
+                    Accessible.name: "Instrumento siguiente"
+                    onTocado: app.elegirInstrumento(app.instrumento + 1)
+                }
             }
-            Boton {
-                fs: app.fs
-                alto: barra.altoBoton
-                visible: !app.cancion
-                texto: app.modoFlauta ? "AGUJEROS" : "TECLADO"
-                onTocado: {
-                    app.callarTodo()
-                    app.modoFlauta = !app.modoFlauta
+            Grid {
+                columns: 2
+                spacing: app.fs * 0.4
+                readonly property real ancho: (menu.width - spacing) / 2
+                Boton {
+                    width: parent.ancho
+                    texto: app.efectosActivos ? "SENSORES SÍ" : "SENSORES NO"
+                    onTocado: app.efectosActivos = !app.efectosActivos
+                }
+                Boton {
+                    visible: !app.conCancion
+                    width: parent.ancho
+                    texto: app.modoAgujeros ? "AGUJEROS" : "TECLADO"
+                    onTocado: { app.callarTodo(); app.modoAgujeros = !app.modoAgujeros }
+                }
+                Boton {
+                    visible: app.conCancion
+                    width: parent.ancho
+                    texto: "DE NUEVO"
+                    onTocado: app.deNuevo()
+                }
+                Boton {
+                    visible: app.conCancion
+                    width: parent.ancho
+                    texto: "TUTORIAL"
+                    onTocado: { app.callarTodo(); listaCanciones.visible = true }
+                }
+                Boton {
+                    visible: app.conCancion
+                    width: parent.ancho
+                    texto: "FIN TUTORIAL"
+                    onTocado: app.salirTutorial()
                 }
             }
             Boton {
-                visible: app.sinte !== null && !app.cancion
-                fs: app.fs
-                alto: barra.altoBoton
+                visible: app.sinte !== null && !app.conCancion
+                width: menu.width
                 texto: "TUTORIAL"
-                onTocado: { app.callarTodo(); app.eligiendo = true }
-            }
-            Boton {
-                visible: app.cancion !== null
-                fs: app.fs
-                alto: barra.altoBoton
-                texto: "DE NUEVO"
-                onTocado: app.empezarCancion(app.cancion)
-            }
-            Boton {
-                visible: app.cancion !== null
-                fs: app.fs
-                alto: barra.altoBoton
-                texto: "SALIR"
-                onTocado: app.salirTutorial()
+                onTocado: { app.callarTodo(); listaCanciones.visible = true }
             }
         }
-    }
 
-    // ---------- Las 8 zonas ----------
-    Item {
-        id: zonas
-        anchors.top: barra.bottom
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
+        // ---------- Teclas ----------
+        Item {
+            id: teclas
+            anchors.top: app.candadoCerrado ? barra.bottom : menu.bottom
+            anchors.bottom: parent.bottom
+            width: parent.width
 
-        Row {
-            anchors.fill: parent
             Repeater {
-                model: 2   // 0 = mitad izquierda (graves), 1 = mitad derecha (agudas)
-                Column {
-                    id: mitad
-                    property int col: index
-                    width: zonas.width / 2
-                    height: zonas.height
-                    Repeater {
-                        model: 4
-                        Item {
-                            property int zona: mitad.col * 4 + index
-                            width: mitad.width
-                            height: mitad.height / 4
-
-                            Rectangle {
-                                id: rect
-                                anchors.fill: parent
-                                anchors.margins: Math.max(3, app.fs * 0.12)
-                                // separación más ancha en el medio de la pantalla
-                                anchors.leftMargin: mitad.col === 1 ? app.fs * 0.4 : Math.max(3, app.fs * 0.12)
-                                anchors.rightMargin: mitad.col === 0 ? app.fs * 0.4 : Math.max(3, app.fs * 0.12)
-                                radius: app.fs * 0.3
-                                property bool activa: app.tapadas[parent.zona]
-                                property bool pedida: app.esperada === parent.zona
-                                color: activa ? 'white' : pedida ? '#d00000' : 'black'
-                                border.color: 'white'
-                                border.width: Math.max(2, app.fs * 0.1)
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: app.modoFlauta ? String(parent.parent.zona + 1) : app.nombreNota(parent.parent.zona)
-                                    color: rect.activa ? 'black' : 'white'
-                                    font.pixelSize: app.fs * 1.5
-                                    font.bold: true
-                                }
-                            }
-                        }
+                model: app.filas * 2
+                Rectangle {
+                    id: tecla
+                    required property int index
+                    readonly property int col: index < app.filas ? 0 : 1
+                    readonly property real margen: Math.max(2, app.fs * 0.1)
+                    readonly property bool activa: app.tapadas[index]
+                    readonly property bool pedida: index === app.esperada
+                    // separación más ancha en el medio de la pantalla
+                    x: col === 0 ? margen : teclas.width / 2 + app.fs * 0.3
+                    y: (index % app.filas) * teclas.height / app.filas + margen
+                    width: teclas.width / 2 - margen - app.fs * 0.3
+                    height: teclas.height / app.filas - margen * 2
+                    radius: app.fs * 0.3
+                    color: activa ? 'white' : pedida ? '#d00000' : 'black'
+                    border.color: 'white'
+                    border.width: Math.max(2, app.fs * 0.1)
+                    Text {
+                        anchors.centerIn: parent
+                        text: app.modoAgujeros ? String(tecla.index + 1) : app.nombreNota(tecla.index)
+                        color: tecla.activa ? 'black' : 'white'
+                        font.pixelSize: Math.min(app.fs * 1.6, tecla.height * 0.7)
+                        font.bold: true
                     }
                 }
             }
+
+            MultiPointTouchArea {
+                id: toque
+                anchors.fill: parent
+                enabled: !listaCanciones.visible && !listaInstrumentos.visible && !final.visible
+                minimumTouchPoints: 1
+                maximumTouchPoints: 10
+                touchPoints: [
+                    TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { },
+                    TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { }
+                ]
+                onPressed: app.recalcular()
+                onUpdated: app.recalcular()
+                onReleased: app.recalcular()
+                onCanceled: app.callarTodo()
+            }
         }
 
-        MultiPointTouchArea {
-            id: toque
-            enabled: !cartel.visible
+        // ---------- Lista de instrumentos ----------
+        Rectangle {
+            id: listaInstrumentos
+            objectName: "listaInstrumentos"
             anchors.fill: parent
-            minimumTouchPoints: 1
-            maximumTouchPoints: 10
-            touchPoints: [
-                TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { },
-                TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { }, TouchPoint { }
-            ]
-            onPressed: app.recalcular()
-            onUpdated: app.recalcular()
-            onReleased: app.recalcular()
-            onCanceled: app.callarTodo()
-        }
-    }
+            visible: false
+            color: 'black'
+            MouseArea { anchors.fill: parent }   // que no se toque lo de atrás
 
-    // ---------- Lista de canciones y final del tutorial ----------
-    Rectangle {
-        id: cartel
-        // El final espera a que se suelte la última nota
-        property bool fin: app.completa && app.sonando.indexOf(true) < 0 && app.tapadas.indexOf(true) < 0
-        anchors.fill: parent
-        visible: app.eligiendo || fin
-        color: 'black'
-        MouseArea { anchors.fill: parent }   // que no se toque lo de atrás
-
-        Column {
-            anchors.centerIn: parent
-            width: parent.width - app.fs * 2
-            spacing: app.fs * 0.7
-            Text {
-                width: parent.width
-                text: cartel.fin && !app.eligiendo ? "¡MUY BIEN!" : "¿QUÉ CANCIÓN?"
-                color: 'white'
-                font.pixelSize: app.fs * 1.3
-                font.bold: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
+            Titulo {
+                id: tituloInstrumentos
+                y: app.fs * 0.5
+                text: app.instrumentos.length + " INSTRUMENTOS"
             }
-            Boton {
-                visible: cartel.fin && !app.eligiendo
-                anchors.horizontalCenter: parent.horizontalCenter
-                fs: app.fs * 1.3
-                alto: app.fs * 2.4
-                texto: "DE NUEVO"
-                onTocado: app.empezarCancion(app.cancion)
-            }
-            Repeater {
-                model: app.canciones
-                Boton {
+            ListView {
+                id: vista
+                anchors.top: tituloInstrumentos.bottom
+                anchors.bottom: volverInstrumentos.top
+                anchors.margins: app.fs * 0.5
+                x: app.fs * 0.4
+                width: parent.width - app.fs * 0.8
+                clip: true
+                spacing: app.fs * 0.3
+                model: app.instrumentos
+                delegate: Boton {
                     required property var modelData
-                    visible: !app.cancion || modelData.nombre !== app.cancion.nombre
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    fs: app.fs * 1.3
-                    alto: app.fs * 2.4
-                    texto: modelData.nombre
-                    onTocado: app.empezarCancion(modelData)
+                    required property int index
+                    width: vista.width
+                    texto: modelData.texto
+                    border.color: index === app.instrumento ? '#d00000' : 'white'
+                    border.width: index === app.instrumento ? app.fs * 0.25 : Math.max(2, app.fs * 0.1)
+                    onTocado: { app.elegirInstrumento(index); listaInstrumentos.visible = false }
                 }
             }
             Boton {
-                anchors.horizontalCenter: parent.horizontalCenter
-                fs: app.fs * 1.3
-                alto: app.fs * 2.4
-                texto: "SALIR"
-                onTocado: app.salirTutorial()
+                id: volverInstrumentos
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: app.fs * 0.5
+                x: app.fs * 0.4
+                width: parent.width - app.fs * 0.8
+                texto: "VOLVER"
+                onTocado: listaInstrumentos.visible = false
+            }
+        }
+
+        // ---------- Lista de canciones ----------
+        Rectangle {
+            id: listaCanciones
+            anchors.fill: parent
+            visible: false
+            color: 'black'
+            MouseArea { anchors.fill: parent }
+            Column {
+                anchors.centerIn: parent
+                width: parent.width - app.fs * 1.6
+                spacing: app.fs * 0.7
+                Titulo { text: "¿QUÉ CANCIÓN?" }
+                Repeater {
+                    model: Canciones.lista
+                    Boton {
+                        required property var modelData
+                        width: parent.width
+                        height: app.fs * 2.8
+                        tam: app.fs * 1.2
+                        texto: modelData.nombre
+                        onTocado: app.empezarCancion(modelData)
+                    }
+                }
+                Boton {
+                    width: parent.width
+                    height: app.fs * 2.8
+                    tam: app.fs * 1.2
+                    texto: "VOLVER"
+                    onTocado: listaCanciones.visible = false
+                }
+            }
+        }
+
+        // ---------- Canción completa ----------
+        Rectangle {
+            id: final
+            anchors.fill: parent
+            // espera a que se suelte la última nota
+            visible: app.enTutorial && app.completa && !listaCanciones.visible
+                     && app.sonando.indexOf(true) < 0 && app.tapadas.indexOf(true) < 0
+            color: 'black'
+            MouseArea { anchors.fill: parent }
+            Column {
+                anchors.centerIn: parent
+                width: parent.width - app.fs * 1.6
+                spacing: app.fs * 0.7
+                Titulo { text: "¡MUY BIEN!\n" + app.cancion }
+                Boton {
+                    width: parent.width
+                    height: app.fs * 2.8
+                    tam: app.fs * 1.2
+                    texto: "DE NUEVO"
+                    onTocado: app.deNuevo()
+                }
+                Boton {
+                    width: parent.width
+                    height: app.fs * 2.8
+                    tam: app.fs * 1.2
+                    texto: "OTRA CANCIÓN"
+                    onTocado: listaCanciones.visible = true
+                }
+                Boton {
+                    width: parent.width
+                    height: app.fs * 2.8
+                    tam: app.fs * 1.2
+                    texto: "FIN TUTORIAL"
+                    onTocado: app.salirTutorial()
+                }
             }
         }
     }
 
-    onApaisadoChanged: callarTodo()
     onActiveChanged: if (!active) callarTodo()
 }

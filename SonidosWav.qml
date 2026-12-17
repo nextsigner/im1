@@ -9,7 +9,9 @@ Item {
     id: raiz
     property var instrumento: null    // la ventana de main.qml
 
-    readonly property var archivos: ["do", "re", "mi", "fa", "sol", "la", "si", "do_agudo"]
+    readonly property var archivos: [
+        "do_grave", "re_grave", "mi_grave", "fa_grave", "sol_grave", "la_grave", "si_grave",
+        "do", "re", "mi", "fa", "sol", "la", "si", "do_agudo", "re_agudo"]
     readonly property bool hayAcel: instrumento ? instrumento.hayAcel : false
     readonly property bool hayBrujula: instrumento ? instrumento.hayBrujula : false
     readonly property bool fx: instrumento ? instrumento.efectosActivos : false
@@ -37,7 +39,7 @@ Item {
 
     Instantiator {
         id: sonidos
-        model: 8
+        model: 16
         delegate: QtObject {
             id: nota
             // envolvente: queda en 1; al soltar baja a 0 y vuelve a 1 al parar
