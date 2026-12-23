@@ -9,6 +9,20 @@ detrás, pantalla hacia arriba, y se toca con 4 dedos de cada mano.
 Una comilla es la segunda octava y dos, la tercera. Se ve **siempre vertical**, aunque se gire el
 celular: con la APK nueva de Runik la pantalla no gira; con una anterior se acomoda el contenido.
 
+## Con teclado físico
+
+Cada tecla de la pantalla muestra la nota y, en un recuadro, la letra del teclado que la toca:
+
+| Fila del teclado | Notas |
+|---|---|
+| `A S D F G H J K` | DO RE MI FA SOL LA SI DO' |
+| `Q W E R T Y U I` | RE' MI' FA' SOL' LA' SI' DO'' RE'' |
+
+Se pueden apretar varias juntas, y sirve también para el tutorial. En el modo AGUJEROS, de A a K son las 8 zonas.
+
+- **Ctrl + ←** y **Ctrl + →**: instrumento anterior y siguiente. El nombre se ve un momento arriba.
+- **Ctrl + R**: vuelve a empezar el tutorial.
+
 ## El candado
 
 Arriba a la derecha.
@@ -31,7 +45,7 @@ Arriba a la derecha.
 
 Al elegir la canción se cierra el candado y empieza:
 
-- La tecla que hay que tocar se marca en **rojo**. Al tocarla suena y se marca la siguiente.
+- La tecla que hay que tocar se marca en **rojo**, con su letra del teclado físico. Al tocarla suena y se marca la siguiente.
 - Las otras no suenan ni hacen avanzar. Si la nota se repite, hay que soltar y tocar otra vez.
 - Los sensores no cambian la tonalidad.
 - Si la nota lleva sostenido o bemol, la tecla cambia de nombre (FA#, MIb) y suena así esa vez.

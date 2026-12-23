@@ -252,6 +252,68 @@ Window {
         if (sinte) sinte.callar()
         notaAgujeros = -1
         tapadas = lista(false)
+        conLetra = lista(false)
+    }
+
+    // ---------- Teclado físico ----------
+    // Dos filas de 8 letras: A a K son las graves y Q a I las agudas. Van por el número de
+    // tecla de la pantalla y hacen lo mismo que tocarla con el dedo, también en el tutorial.
+    readonly property string letras: "ASDFGHJKQWERTYUI"
+    property var conLetra: lista(false)     // teclas apretadas en el teclado físico
+    readonly property bool sePuedeTocar: !listaCanciones.visible && !listaInstrumentos.visible && !final.visible
+
+    function teclaDe(e) {
+        if (e.key < Qt.Key_A || e.key > Qt.Key_Z) return -1
+        let i = letras.indexOf(String.fromCharCode(e.key))
+        return i < filas * 2 ? i : -1
+    }
+    function apretar(e) {
+        if (e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
+        let i = teclaDe(e)
+        if (i < 0) return
+        e.accepted = true
+        if (e.isAutoRepeat || conLetra[i] || !sePuedeTocar) return
+        conLetra = conValor(conLetra, i, true)
+        recalcular()
+    }
+    function levantar(e) {
+        let i = teclaDe(e)
+        if (i < 0) return
+        e.accepted = true
+        if (e.isAutoRepeat || !conLetra[i]) return
+        conLetra = conValor(conLetra, i, false)
+        recalcular()
+    }
+
+    component Atajo: Shortcut {
+        signal usado()
+        onActivated: usado()
+        onActivatedAmbiguously: usado()
+    }
+    Atajo { sequence: "Ctrl+Left"; onUsado: app.pasarInstrumento(-1) }
+    Atajo { sequence: "Ctrl+Right"; onUsado: app.pasarInstrumento(1) }
+    Atajo { sequence: "Ctrl+R"; autoRepeat: false; onUsado: app.reiniciarTutorial() }
+
+    function pasarInstrumento(cuanto) {
+        if (!sinte || instrumentos.length === 0) { avisar("SIN INSTRUMENTOS"); return }
+        elegirInstrumento(instrumento + cuanto)
+        if (listaInstrumentos.visible) vista.positionViewAtIndex(instrumento, ListView.Center)
+        avisar(instrumentos[instrumento].texto)
+    }
+    function reiniciarTutorial() {
+        if (!conCancion) { avisar("NO HAY TUTORIAL"); return }
+        listaCanciones.visible = false
+        listaInstrumentos.visible = false
+        deNuevo()
+        avisar("DESDE EL PRINCIPIO")
+    }
+
+    // Se ve un momento arriba, al lado del candado
+    property string aviso: ""
+    Timer { id: borrarAviso; interval: 3000; onTriggered: app.aviso = "" }
+    function avisar(t) {
+        aviso = t
+        borrarAviso.restart()
     }
 
     // ---------- Lógica de toques ----------
@@ -268,6 +330,7 @@ Window {
             let p = pts[k]
             if (p.pressed) nuevas[zonaEn(p.x, p.y)] = true
         }
+        for (let i = 0; i < 16; i++) if (conLetra[i]) nuevas[i] = true
 
         if (enTutorial) {
             for (let i = 0; i < 16; i++) {
@@ -361,6 +424,9 @@ Window {
 
     Item {
         id: pantalla
+        focus: true
+        Keys.onPressed: (e) => app.apretar(e)
+        Keys.onReleased: (e) => app.levantar(e)
         property bool girar: Qt.platform.os === 'android' && app.width > app.height
         anchors.centerIn: parent
         width: girar ? app.height : app.width
@@ -374,15 +440,17 @@ Window {
             height: app.fs * 2.6
 
             Text {
-                visible: !app.candadoCerrado
+                visible: text !== ""
                 anchors.left: parent.left
                 anchors.leftMargin: app.fs * 0.4
                 anchors.right: candado.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: app.textoNotas()
+                text: app.aviso !== "" ? app.aviso : app.candadoCerrado ? "" : app.textoNotas()
                 color: 'white'
                 font.pixelSize: app.fs * 1.1
                 font.bold: true
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: app.fs * 0.7
                 elide: Text.ElideRight
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
@@ -557,12 +625,39 @@ Window {
                     color: activa ? 'white' : pedida ? '#d00000' : 'black'
                     border.color: 'white'
                     border.width: Math.max(2, app.fs * 0.1)
+                    readonly property real letra: Math.min(app.fs * 1.6, height * 0.7)
+                    // Nombre de la nota
                     Text {
-                        anchors.centerIn: parent
+                        anchors.left: parent.left
+                        anchors.leftMargin: app.fs * 0.3
+                        anchors.right: tapita.left
+                        anchors.rightMargin: app.fs * 0.2
+                        anchors.verticalCenter: parent.verticalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 10
                         text: app.modoAgujeros ? String(tecla.index + 1) : app.nombreNota(tecla.index)
                         color: tecla.activa ? 'black' : 'white'
-                        font.pixelSize: Math.min(app.fs * 1.6, tecla.height * 0.7)
+                        font.pixelSize: tecla.letra
                         font.bold: true
+                    }
+                    // Letra del teclado físico que la toca
+                    Rectangle {
+                        id: tapita
+                        anchors.right: parent.right
+                        anchors.rightMargin: app.fs * 0.35
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: tecla.letra * 1.35
+                        height: Math.min(tecla.letra * 1.35, tecla.height * 0.86)
+                        radius: app.fs * 0.25
+                        color: tecla.activa ? 'black' : 'white'
+                        Text {
+                            anchors.centerIn: parent
+                            text: app.letras[tecla.index]
+                            color: tecla.activa ? 'white' : 'black'
+                            font.pixelSize: tecla.letra
+                            font.bold: true
+                        }
                     }
                 }
             }
@@ -570,7 +665,7 @@ Window {
             MultiPointTouchArea {
                 id: toque
                 anchors.fill: parent
-                enabled: !listaCanciones.visible && !listaInstrumentos.visible && !final.visible
+                enabled: app.sePuedeTocar
                 minimumTouchPoints: 1
                 maximumTouchPoints: 10
                 touchPoints: [
@@ -701,5 +796,5 @@ Window {
         }
     }
 
-    onActiveChanged: if (!active) callarTodo()
+    onActiveChanged: if (active) pantalla.forceActiveFocus(); else callarTodo()
 }
