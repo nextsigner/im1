@@ -268,7 +268,7 @@ Window {
     // tecla de la pantalla y hacen lo mismo que tocarla con el dedo, también en el tutorial.
     readonly property string letras: "ASDFGHJKQWERTYUI"
     property var conLetra: lista(false)     // teclas apretadas en el teclado físico
-    readonly property bool sePuedeTocar: !listaCanciones.visible && !listaInstrumentos.visible && !final.visible
+    readonly property bool sePuedeTocar: !listaCanciones.visible && !listaInstrumentos.visible
 
     function teclaDe(e) {
         if (e.key < Qt.Key_A || e.key > Qt.Key_Z) return -1
