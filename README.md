@@ -48,6 +48,8 @@ Al elegir la canción se cierra el candado y empieza:
 - La tecla que hay que tocar se marca en **rojo**, con su letra del teclado físico. Al tocarla suena y se marca la siguiente.
 - Las otras no suenan ni hacen avanzar. Si la nota se repite, hay que soltar y tocar otra vez.
 - Los sensores no cambian la tonalidad.
+- Al terminar la canción se ve **¡MUY BIEN!** arriba y, 3 segundos después, empieza otra vez la misma. Para
+  elegir otra o salir, abrir el candado: **TUTORIAL** o **FIN TUTORIAL**.
 - Si la nota lleva sostenido o bemol, la tecla cambia de nombre (FA#, MIb) y suena así esa vez.
 
 Canciones: Feliz cumpleaños, Jingle Bells (estribillo) e Himno Nacional Argentino (la estrofa, de

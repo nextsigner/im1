@@ -207,6 +207,14 @@ Window {
         paso = 0
         candadoCerrado = true
     }
+    // Canción completa: a los 3 segundos de soltar la última nota empieza sola otra vez.
+    // Para elegir otra o terminar, está el menú (candado abierto)
+    Timer {
+        interval: 3000
+        running: app.enTutorial && app.completa && app.sonando.indexOf(true) < 0
+        onRunningChanged: if (running) app.avisar("¡MUY BIEN!")
+        onTriggered: app.paso = 0
+    }
     function salirTutorial() {
         callarTodo()
         notas = []
@@ -753,44 +761,6 @@ Window {
                     tam: app.fs * 1.2
                     texto: "VOLVER"
                     onTocado: listaCanciones.visible = false
-                }
-            }
-        }
-
-        // ---------- Canción completa ----------
-        Rectangle {
-            id: final
-            anchors.fill: parent
-            // espera a que se suelte la última nota
-            visible: app.enTutorial && app.completa && !listaCanciones.visible
-                     && app.sonando.indexOf(true) < 0 && app.tapadas.indexOf(true) < 0
-            color: 'black'
-            MouseArea { anchors.fill: parent }
-            Column {
-                anchors.centerIn: parent
-                width: parent.width - app.fs * 1.6
-                spacing: app.fs * 0.7
-                Titulo { text: "¡MUY BIEN!\n" + app.cancion }
-                Boton {
-                    width: parent.width
-                    height: app.fs * 2.8
-                    tam: app.fs * 1.2
-                    texto: "DE NUEVO"
-                    onTocado: app.deNuevo()
-                }
-                Boton {
-                    width: parent.width
-                    height: app.fs * 2.8
-                    tam: app.fs * 1.2
-                    texto: "OTRA CANCIÓN"
-                    onTocado: listaCanciones.visible = true
-                }
-                Boton {
-                    width: parent.width
-                    height: app.fs * 2.8
-                    tam: app.fs * 1.2
-                    texto: "FIN TUTORIAL"
-                    onTocado: app.salirTutorial()
                 }
             }
         }
